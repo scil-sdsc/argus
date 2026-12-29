@@ -2067,6 +2067,44 @@ def _render_markdown_with_files(text: str) -> tuple:
 # Agent streaming with tool detail display
 # ---------------------------------------------------------------------------
 
+def _sage_run_stoppable(loop, coro, grace: float = 10.0):
+    """run_until_complete(coro), except that the Stop button really stops it.
+
+    Jupyter's Stop raises KeyboardInterrupt in whatever the main thread is
+    doing, which during a run is mostly the event loop waiting for the model.
+    The exception then leaves run_until_complete WITHOUT touching the agent's
+    task, and the loop is the kernel's own, so it keeps turning after the cell
+    has ended: the model's reply arrives and the agent carries on, calling
+    tools and adding output to a cell the reader has stopped (reported by Kai,
+    2026-12-29). So the task is cancelled here, and the loop is run until it
+    has unwound, before the interrupt is passed on.
+
+    The interrupt is re-raised, not swallowed: it is what marks the cell as
+    stopped and what keeps "Run All" from going on to the next one.
+    """
+    import time as _time
+    task = loop.create_task(coro)
+    try:
+        return loop.run_until_complete(task)
+    except KeyboardInterrupt:
+        deadline = _time.monotonic() + grace
+        while not task.done() and _time.monotonic() < deadline:
+            # Repeated, because code inside the agent may absorb one
+            # cancellation. A KeyboardInterrupt here is either a second press
+            # of Stop or the first one surfacing from the tool it landed in;
+            # neither is a reason to leave the agent running.
+            task.cancel()
+            try:
+                loop.run_until_complete(asyncio.wait({task}, timeout=1.0))
+            except KeyboardInterrupt:
+                continue
+        if not task.done():
+            print("The agent did not stop. Restart the kernel to end it.")
+        elif not task.cancelled():
+            task.exception()  # retrieved, so asyncio does not log it later
+        raise
+
+
 async def _run_agent_async(
     prompt: str,
     system_prompt: str | None = None,
@@ -5502,9 +5540,15 @@ try:
                 loop.default_exception_handler(context)
         _loop.set_exception_handler(_suppress_context_errors)
         try:
-            final_text, tool_counts = _loop.run_until_complete(
-                _run_agent_async(prompt, system_prompt_text, review=review)
+            final_text, tool_counts = _sage_run_stoppable(
+                _loop, _run_agent_async(prompt, system_prompt_text, review=review)
             )
+        except KeyboardInterrupt:
+            # Stopped by the user. The run is deliberately NOT marked finished:
+            # that is how the next cell knows to clear its partial files.
+            _loop.set_exception_handler(_orig_exc_handler)
+            _sage_trail_cancel()
+            raise
         except Exception as _err:
             _loop.set_exception_handler(_orig_exc_handler)
             # The run failed: leave the trail on screen, in full, where the

@@ -7,6 +7,10 @@ All notable changes to the Sage Docker image are documented here.
 
 ---
 
+## v1.5.11-rc7 — 2026-12-29
+
+- **Stop really stops the agent.** Pressing Stop while the agent waited for the model ended the cell but not the agent, which went on calling the model and tools and adding output to the stopped cell (reported by Kai). Pressing it during a Python step or a shell command left the next `%%ask` hanging. The agent's task is now cancelled and unwound before the cell ends. The cell still shows `KeyboardInterrupt`, "Run All" still stops there, and the next cell still clears the stopped run's partial files.
+
 ## v1.5.11-rc6 — 2026-11-21
 
 - **The "Still running" line is worded for any step**: "⏳ Still running: 9 min 15 s. This step's output appears when it finishes." It appears for every step that runs longer than 20 seconds, in any notebook; rc4 and rc5 gave downloads and predictions as examples.
