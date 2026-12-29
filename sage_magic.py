@@ -459,19 +459,6 @@ except ImportError:
     pass
 
 # ---------------------------------------------------------------------------
-# nest_asyncio — required for asyncio.run() inside Jupyter's event loop
-# ---------------------------------------------------------------------------
-try:
-    import nest_asyncio
-    nest_asyncio.apply()
-except ImportError:
-    warnings.warn(
-        "nest_asyncio is not installed — Sage magic may not work in notebooks. "
-        "Fix: pip install nest_asyncio",
-        stacklevel=1,
-    )
-
-# ---------------------------------------------------------------------------
 # Harness profile — register a null-object profile for the "openai" provider
 # so deepagents doesn't warn about "No harness profile matched" for our
 # OpenAI-compatible endpoints (NRP glm-*, ZAI glm-*, kimi, minimax, real
@@ -489,7 +476,7 @@ except Exception:
     pass
 
 # ---------------------------------------------------------------------------
-# Python 3.13 + nest_asyncio + ipykernel produce unavoidable cleanup noise:
+# Python 3.13+ and ipykernel can produce cleanup noise:
 #   "Exception in callback Task.__step() / RuntimeError: cannot enter context"
 #   "Task was destroyed but it is pending!"
 #   "RuntimeWarning: coroutine 'Kernel.shell_main' was never awaited"
@@ -2067,15 +2054,14 @@ def _render_markdown_with_files(text: str) -> tuple:
 # Agent streaming with tool detail display
 # ---------------------------------------------------------------------------
 
-def _sage_run_stoppable(loop, coro, grace: float = 10.0):
-    """run_until_complete(coro), except that the Stop button really stops it.
+def _sage_run_stoppable(coro, grace: float = 10.0):
+    """Run `coro` to its end on ARGUS's own loop, and let Stop really stop it.
 
     Jupyter's Stop raises KeyboardInterrupt in whatever the main thread is
     doing, which during a run is mostly the event loop waiting for the model.
     The exception then leaves run_until_complete WITHOUT touching the agent's
-    task, and the loop is the kernel's own, so it keeps turning after the cell
-    has ended: the model's reply arrives and the agent carries on, calling
-    tools and adding output to a cell the reader has stopped (reported by Kai,
+    task, which carries on whenever the loop next turns: calling tools and
+    adding output to a cell the reader has stopped (reported by Kai,
     2026-12-29). So the task is cancelled here, and the loop is run until it
     has unwound, before the interrupt is passed on.
 
@@ -2083,26 +2069,29 @@ def _sage_run_stoppable(loop, coro, grace: float = 10.0):
     stopped and what keeps "Run All" from going on to the next one.
     """
     import time as _time
-    task = loop.create_task(coro)
-    try:
-        return loop.run_until_complete(task)
-    except KeyboardInterrupt:
-        deadline = _time.monotonic() + grace
-        while not task.done() and _time.monotonic() < deadline:
-            # Repeated, because code inside the agent may absorb one
-            # cancellation. A KeyboardInterrupt here is either a second press
-            # of Stop or the first one surfacing from the tool it landed in;
-            # neither is a reason to leave the agent running.
-            task.cancel()
-            try:
-                loop.run_until_complete(asyncio.wait({task}, timeout=1.0))
-            except KeyboardInterrupt:
-                continue
-        if not task.done():
-            print("The agent did not stop. Restart the kernel to end it.")
-        elif not task.cancelled():
-            task.exception()  # retrieved, so asyncio does not log it later
-        raise
+    from sage_kernel_backend import outside_running_loop, private_loop
+    loop = private_loop()
+    with outside_running_loop():
+        task = loop.create_task(coro)
+        try:
+            return loop.run_until_complete(task)
+        except KeyboardInterrupt:
+            deadline = _time.monotonic() + grace
+            while not task.done() and _time.monotonic() < deadline:
+                # Repeated, because code inside the agent may absorb one
+                # cancellation. A KeyboardInterrupt here is either a second press
+                # of Stop or the first one surfacing from the tool it landed in;
+                # neither is a reason to leave the agent running.
+                task.cancel()
+                try:
+                    loop.run_until_complete(asyncio.wait({task}, timeout=1.0))
+                except KeyboardInterrupt:
+                    continue
+            if not task.done():
+                print("The agent did not stop. Restart the kernel to end it.")
+            elif not task.cancelled():
+                task.exception()  # retrieved, so asyncio does not log it later
+            raise
 
 
 async def _run_agent_async(
@@ -5502,8 +5491,7 @@ try:
             pass
 
         # Run agent with streaming tool display; get back final report + tool counts.
-        # Use run_until_complete on the existing loop (patched by nest_asyncio)
-        # instead of asyncio.run(), which conflicts with Python 3.13's task cleanup.
+        # The agent runs on ARGUS's own event loop; see sage_kernel_backend.
         import time as _time
         from IPython.display import display, HTML
 
@@ -5528,7 +5516,8 @@ try:
                     display(HTML(_mcp_html))
 
         _t_start = _time.time()
-        _loop = asyncio.get_event_loop()
+        from sage_kernel_backend import private_loop
+        _loop = private_loop()
         _orig_exc_handler = _loop.get_exception_handler()
         def _suppress_context_errors(loop, context):
             msg = str(context.get("message", "")) + str(context.get("exception", ""))
@@ -5541,7 +5530,7 @@ try:
         _loop.set_exception_handler(_suppress_context_errors)
         try:
             final_text, tool_counts = _sage_run_stoppable(
-                _loop, _run_agent_async(prompt, system_prompt_text, review=review)
+                _run_agent_async(prompt, system_prompt_text, review=review)
             )
         except KeyboardInterrupt:
             # Stopped by the user. The run is deliberately NOT marked finished:
@@ -6291,9 +6280,8 @@ try:
         # stateless=True keeps the previous semantics: a fresh session per tool
         # call and no session manager to own, so nothing has to be kept alive
         # between cells or torn down on %reset.
-        _loop = asyncio.get_event_loop()
         try:
-            _mcp_tools, _mcp_mgr, _mcp_infos = _loop.run_until_complete(
+            _mcp_tools, _mcp_mgr, _mcp_infos = _sage_run_stoppable(
                 resolve_and_load_mcp_tools(
                     additional_configs=({"mcpServers": servers},),
                     stateless=True,

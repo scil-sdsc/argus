@@ -54,9 +54,16 @@ RUN apt-get update && apt-get install -y \
 #
 # deepagents-code is the interactive coding agent package (renamed from
 # deepagents-cli starting at 0.2.x; the legacy deepagents-cli 0.2.x is now
-# deployment tooling only). 0.1.84 brings deepagents==0.7.24, langchain-openai,
+# deployment tooling only). 0.2.30 brings deepagents==0.7.56, langchain-openai,
 # langchain-anthropic, fastmcp, and the LangGraph runtime as default deps —
 # no extras needed.
+#
+# Upgraded from 0.1.84 (deepagents 0.7.24) on 2026-12-29. deepagents-code
+# 0.2.x requires Python 3.14, which base-notebook:latest now provides. All the
+# bindings listed below still hold. Two things had to change in ARGUS: it no
+# longer uses nest_asyncio, and KernelShellBackend's `_execute` was renamed;
+# sage_kernel_backend.py explains both. Colab's Python is still 3.13, so
+# argus_colab/install.py stays on 0.1.84 and sage_magic.py has to work on both.
 #
 # Upgraded from 0.1.54 (deepagents 0.7.5) on 2026-10-13. All 15 ARGUS bindings
 # were re-probed inside the built image against 0.1.84/0.7.24 before the bump:
@@ -77,7 +84,7 @@ RUN apt-get update && apt-get install -y \
 # deepagents-code's own loader instead — see sage_magic.py's %%mcp magic.
 RUN pip install --no-cache-dir \
     "jupyterlab==4.2.4" "notebook==7.2.2" \
-    "deepagents-code==0.1.84" nest_asyncio folium geopandas matplotlib rasterio \
+    "deepagents-code==0.2.30" folium geopandas matplotlib rasterio \
     ipywidgets ipyleaflet leafmap plotly pypdf openpyxl tomli-w tomlkit pyreadr
 
 # Install PDAL via conda before pyforestscan — pip cannot build pdal from source without

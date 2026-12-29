@@ -10,6 +10,9 @@ All notable changes to the Sage Docker image are documented here.
 ## v1.5.11-rc7 — 2026-12-29
 
 - **Stop really stops the agent.** Pressing Stop while the agent waited for the model ended the cell but not the agent, which went on calling the model and tools and adding output to the stopped cell (reported by Kai). Pressing it during a Python step or a shell command left the next `%%ask` hanging. The agent's task is now cancelled and unwound before the cell ends. The cell still shows `KeyboardInterrupt`, "Run All" still stops there, and the next cell still clears the stopped run's partial files.
+- **deepagents-code 0.1.84 → 0.2.30, deepagents 0.7.24 → 0.7.56, Python 3.13 → 3.14.** deepagents-code 0.2.x requires Python 3.14. Colab still runs 3.13, so `argus_colab/install.py` stays on 0.1.84, and `sage_magic.py` supports both.
+- **`nest_asyncio` is gone.** It is archived and fails on Python 3.14, where every `%%ask` ended with "Timeout should be used inside a task". The agent now runs on ARGUS's own event loop, still on the kernel's main thread. `sage_magic.py` now needs the `sage_kernel_backend.py` of the same version. An ordinary cell (not `%%ask`) can no longer call `asyncio.run()`, which nest_asyncio used to allow; use `await`, as in any Jupyter notebook. Scripts the agent runs can still call it.
+- **Shell commands work with the new deepagents**, which added a method with the same name as one of ARGUS's; every shell command ended in `RecursionError`.
 
 ## v1.5.11-rc6 — 2026-11-21
 

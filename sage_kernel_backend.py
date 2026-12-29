@@ -15,6 +15,8 @@ possible from a subprocess.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import os
 import re
 import shlex
@@ -85,6 +87,56 @@ _DUNDER_STREAM = re.compile(r"\bsys\.__(stdout|stderr)__\b")
 RUNNING_HOOK = None
 RUNNING_AFTER = 20
 RUNNING_EVERY = 5
+
+
+# ---------------------------------------------------------------------------
+# ARGUS's own event loop
+#
+# A cell runs inside the kernel's event loop, and asyncio does not allow a
+# second one on the same thread. ARGUS used nest_asyncio to run the agent on
+# the kernel's loop regardless; that library is archived and fails on Python
+# 3.14 ("Timeout should be used inside a task"). Instead, the kernel's loop is
+# set aside for the duration of the run and the agent gets a loop of its own.
+# It stays on the kernel's main thread, which display() and widgets need, and
+# it turns only while a cell is using it.
+# ---------------------------------------------------------------------------
+
+@contextlib.contextmanager
+def outside_running_loop():
+    """Set aside the event loop running on this thread, if there is one.
+
+    Inside the block asyncio behaves as in a plain script, so another loop can
+    run, and so can an agent's script that calls asyncio.run().
+
+    asyncio has no public call for this. The two used here are what its own
+    run_until_complete and Task steps are built on (Python 3.12 and later).
+    """
+    loop = asyncio._get_running_loop()
+    if loop is None:
+        yield
+        return
+    task = asyncio.tasks._swap_current_task(loop, None)
+    asyncio._set_running_loop(None)
+    try:
+        yield
+    finally:
+        asyncio._set_running_loop(loop)
+        asyncio.tasks._swap_current_task(loop, task)
+
+
+_PRIVATE_LOOP = None
+
+
+def private_loop():
+    """The loop ARGUS runs agents on; run it within outside_running_loop().
+
+    One loop for the life of the kernel, not one per question: the model
+    client's open connections belong to the loop that made them.
+    """
+    global _PRIVATE_LOOP
+    if _PRIVATE_LOOP is None or _PRIVATE_LOOP.is_closed():
+        _PRIVATE_LOOP = asyncio.new_event_loop()
+    return _PRIVATE_LOOP
 
 
 class _Running:
@@ -260,10 +312,10 @@ class KernelShellBackend(LocalShellBackend):
         `timeout` stays named in this signature: deepagents gates the feature
         with `"timeout" in inspect.signature(cls.execute).parameters`, so a
         bare **kwargs here would make the execute tool refuse the agent's
-        timeout call. See `_execute` for why the value is ignored in-kernel.
+        timeout call. See `_sage_execute` for why the value is ignored in-kernel.
         """
         with _Running():
-            resp = self._execute(command, timeout=timeout, **kwargs)
+            resp = self._sage_execute(command, timeout=timeout, **kwargs)
         try:
             if resp.output and "\x1b" in resp.output:
                 resp.output = _ANSI.sub("", resp.output)
@@ -271,7 +323,9 @@ class KernelShellBackend(LocalShellBackend):
             pass  # cleaning the text must never cost the result itself
         return resp
 
-    def _execute(self, command: str, timeout=None, **kwargs) -> ExecuteResponse:
+    # Not `_execute`: deepagents 0.7.56 has a method of that name, which its
+    # execute() calls, so overriding it made every shell command recurse.
+    def _sage_execute(self, command: str, timeout=None, **kwargs) -> ExecuteResponse:
         if self._ipython is None:
             return super().execute(command, timeout=timeout)
 
@@ -433,7 +487,8 @@ class KernelShellBackend(LocalShellBackend):
                 sys.stderr = _stderr_buf
                 _ACTIVE_CAPTURE = _captured_objs
                 try:
-                    exec(compiled, user_ns)  # noqa: S102
+                    with outside_running_loop():
+                        exec(compiled, user_ns)  # noqa: S102
                 except Exception:
                     exit_code = 1
                     output_parts.append(f"[stderr] {_tb.format_exc().rstrip()}")
@@ -517,7 +572,8 @@ class KernelShellBackend(LocalShellBackend):
             # ipywidgets not available — plain exec fallback (no widget rendering)
             try:
                 compiled = compile(wrapped_code, file_path, "exec")
-                exec(compiled, user_ns)  # noqa: S102
+                with outside_running_loop():
+                    exec(compiled, user_ns)  # noqa: S102
             except SyntaxError as e:
                 exit_code = 1
                 output_parts.append(f"[stderr] SyntaxError: {e}")
