@@ -3649,6 +3649,20 @@ def _sage_md_to_html(text: str) -> str:
         return (f'<div style="white-space:pre-wrap">{_html.escape(text)}</div>')
 
 
+# How file names and other `inline code` look in an answer. JupyterLab sets
+# them in a full-size typewriter font on a grey box, which reads as larger than
+# the sentence around it, and an answer that lists its files is mostly boxes.
+# Only markdown OUTPUTS are matched, so the reader's own markdown cells keep
+# JupyterLab's look. The rule travels with the fold because an answer itself is
+# markdown, where JupyterLab removes <style>.
+_SAGE_ANSWER_STYLE = (
+    "<style>.jp-OutputArea-output.jp-RenderedMarkdown :not(pre) > code {"
+    " font-size:0.85em; padding:1px 4px; border-radius:3px;"
+    " background-color:color-mix(in srgb, var(--jp-layout-color2) 60%, transparent);"
+    " }</style>"
+)
+
+
 def _sage_trail_collapse(n_tool_calls: int = 0) -> None:
     """Build the folded block, and show nothing yet.
 
@@ -3703,7 +3717,8 @@ def _sage_trail_collapse(n_tool_calls: int = 0) -> None:
         # announcing a wait the reader never saw, ahead of the answer it was
         # waiting for.
         block = (
-            "".join(_SAGE_TRAIL["pre"])
+            _SAGE_ANSWER_STYLE
+            + "".join(_SAGE_TRAIL["pre"])
             + f'<details class="sage-trail-fold" id="{_fold_id}" '
               'style="margin:2px 0 10px 0;">'
             + '<summary style="cursor:pointer; color:#8a8a8a; font-size:0.85em;'
