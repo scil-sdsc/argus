@@ -1500,7 +1500,11 @@ def _display_combined_map(
                 return
             center = [39.5, -98.5]  # continental US fallback
 
-        m = folium.Map(location=center, zoom_start=4, tiles=None)
+        # Set here because folium 1.0 no longer loads the stylesheet that made
+        # its default ("1rem") come out as 10px: the layer control, tooltips
+        # and attribution grew to 16px. 10px gives the layer names the size of
+        # the legend's labels.
+        m = folium.Map(location=center, zoom_start=4, tiles=None, font_size="10px")
 
         # Background tile layers (first = default)
         #

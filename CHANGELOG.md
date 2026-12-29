@@ -7,6 +7,10 @@ All notable changes to the Sage Docker image are documented here.
 
 ---
 
+## v1.5.11-rc8 — 2026-12-29
+
+- **Map text is back to its usual size.** In rc7 the layer control, tooltips, popups and attribution line were 60% larger, and the layer control covered more of the map (reported by Kai on `earthquake_gnss`). The rebuild had picked up folium 1.0.0, which no longer loads the stylesheet its default font size depended on. ARGUS now sets the size itself.
+
 ## v1.5.11-rc7 — 2026-12-29
 
 - **Stop really stops the agent.** Pressing Stop while the agent waited for the model ended the cell but not the agent, which went on calling the model and tools and adding output to the stopped cell (reported by Kai). Pressing it during a Python step or a shell command left the next `%%ask` hanging. The agent's task is now cancelled and unwound before the cell ends. The cell still shows `KeyboardInterrupt`, "Run All" still stops there, and the next cell still clears the stopped run's partial files.
