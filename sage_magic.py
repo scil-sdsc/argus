@@ -2098,6 +2098,113 @@ def _sage_run_stoppable(coro, grace: float = 10.0):
             raise
 
 
+# ---------------------------------------------------------------------------
+# A model request that is never answered
+# ---------------------------------------------------------------------------
+# NRP sometimes accepts a request and never answers it, while the same request
+# sent again is answered at once. ARGUS waited forever: langchain_openai builds
+# its client with timeout=None, not the OpenAI default of 600 s, and the cell
+# looked like one doing slow work (reported by Kai, 2026-12-29).
+#
+# Ported from ARGUS-FEDER, which measured it. Replies are not streamed, so a
+# hang cannot be told from a long reply, and no deadline alone is right: 600 s
+# made every hang cost ten minutes, 300 s cut off long replies. So after
+# `after` seconds the request is sent again and the first one is LEFT OPEN; the
+# first good answer is used and the others are cancelled. At most `copies` are
+# open at once.
+_SAGE_BACKUP: dict = {"after": None, "copies": 3}
+
+
+async def _sage_send_with_backup(send_one, request):
+    """Send `request` through `send_one(request)`, with backup requests.
+
+    A refusal (an error status, a dropped connection) is returned once no
+    other copy is open, so the retry middleware handles it. No copy outlives
+    this call, including when the cell is stopped.
+    """
+    def _copy():
+        return type(request)(request.method, request.url, headers=request.headers,
+                             content=request.content,
+                             extensions=dict(request.extensions))
+
+    tasks = [asyncio.ensure_future(send_one(request))]
+    pending, last = set(tasks), None
+    try:
+        while pending:
+            more = len(tasks) < _SAGE_BACKUP["copies"]
+            done, pending = await asyncio.wait(
+                pending, timeout=_SAGE_BACKUP["after"] if more else None,
+                return_when=asyncio.FIRST_COMPLETED)
+            good = [t for t in done                     # reads every exception
+                    if t.exception() is None and t.result().status_code < 400]
+            if good:
+                return good[0].result()
+            last = next(iter(done), last)
+            if not done and more:
+                t = asyncio.ensure_future(send_one(_copy()))
+                tasks.append(t)
+                pending.add(t)
+        return last.result()                    # every copy failed: raise or return
+    finally:
+        for t in pending:
+            t.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+
+
+def _sage_bound_model_wait(model, nrp: bool) -> None:
+    """Give the model's requests a deadline and, on NRP, backup requests.
+
+    500 s per request; on NRP a backup after 120 s without an answer and
+    another at 240 s. SAGE_LLM_TIMEOUT and SAGE_LLM_BACKUP_AFTER change them,
+    and SAGE_LLM_BACKUP_AFTER=0 turns backups off. A `timeout` set in
+    config.toml wins, and turns backups off unless the variable asks for them.
+    Other providers get no backups by default: a second copy there is paid for.
+
+    Setting `model.request_timeout` would look like a fix and do nothing, since
+    ChatOpenAI has built its clients by then. The clients are replaced, along
+    with `client` / `async_client`, which are bound to the old ones.
+    """
+    env_timeout = os.environ.get("SAGE_LLM_TIMEOUT")
+    env_backup = os.environ.get("SAGE_LLM_BACKUP_AFTER")
+    _SAGE_BACKUP["after"] = float(env_backup) if env_backup else None
+    for root, sub in (("root_client", "client"),
+                      ("root_async_client", "async_client")):
+        try:
+            c = getattr(model, root, None)
+            if c is None:
+                continue
+            configured = c.timeout is not None
+            if nrp and not configured and not env_backup:
+                _SAGE_BACKUP["after"] = 120.0
+            if env_timeout or not configured:
+                c = c.with_options(timeout=float(env_timeout or 500))
+                setattr(model, root, c)
+                setattr(model, sub, c.chat.completions)
+        except Exception:                                        # noqa: BLE001
+            pass  # an unfamiliar client must not stop the cell from running
+
+    # The agent runs on the async client. Its HTTP client is shared and cached
+    # across cells, so it is wrapped once and reads the setting on each request.
+    try:
+        http = model.root_async_client._client
+        if getattr(http, "_sage_backup", False):
+            return
+        send = http.send
+
+        async def _send(request, *a, **k):
+            if (_SAGE_BACKUP["after"] and not k.get("stream")
+                    and request.url.path.endswith("/chat/completions")):
+                return await _sage_send_with_backup(
+                    lambda r: send(r, *a, **k), request)
+            return await send(request, *a, **k)
+
+        http.send = _send
+        http._sage_backup = True
+    except Exception:                                            # noqa: BLE001
+        pass
+
+
 async def _run_agent_async(
     prompt: str,
     system_prompt: str | None = None,
@@ -2250,6 +2357,9 @@ async def _run_agent_async(
             model.disable_streaming = True
         except Exception:
             pass
+
+    _sage_bound_model_wait(model, nrp=_provider_is_nrp)
+
     # --- answer review (%%ask --review) -------------------------------------
     # RubricMiddleware activates ONLY when a `rubric` is present on the
     # invocation state; with no rubric its before_agent/after_agent hooks

@@ -13,6 +13,8 @@ All notable changes to the Sage Docker image are documented here.
 
 - **File names in an answer are easier on the eye.** JupyterLab shows `inline code` in a full-size typewriter font on a grey box, so an answer's list of files looked larger than its text. Answers now use a smaller font and a softer, rounded box. Markdown cells are not affected, and the saved answer text is unchanged.
 
+- **A model request that is never answered no longer freezes the cell.** NRP sometimes accepts a request and never replies, and ARGUS waited forever (reported by Kai on `earthquake_gnss`). A request now has a 500-second limit, and on NRP it is sent again after 120 and 240 seconds without an answer, with the first good reply used. Ported from ARGUS-FEDER. `SAGE_LLM_TIMEOUT` and `SAGE_LLM_BACKUP_AFTER` change the times.
+
 ## v1.5.11-rc7 — 2026-12-29
 
 - **Stop really stops the agent.** Pressing Stop while the agent waited for the model ended the cell but not the agent, which went on calling the model and tools and adding output to the stopped cell (reported by Kai). Pressing it during a Python step or a shell command left the next `%%ask` hanging. The agent's task is now cancelled and unwound before the cell ends. The cell still shows `KeyboardInterrupt`, "Run All" still stops there, and the next cell still clears the stopped run's partial files.
