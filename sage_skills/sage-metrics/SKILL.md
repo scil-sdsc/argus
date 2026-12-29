@@ -88,6 +88,9 @@ Fields:
 - `elapsed_sec` — wall-clock seconds from prompt submission to completion
 - `tool_calls` — dict mapping tool name to invocation count for that cell
 - `total_tool_calls` — sum of all tool_calls values
+- `outcome` — only on a cell that did not finish: `stopped`, or `failed: <error>`
+- `timing` — totals: `model`, `tool` and `http` each with `n` and `sec`; `tool.by_name_sec`; `http.failed`, `http.backups` (requests sent again because the first was not answered); `other_sec`
+- `timeline` — every event with `t` (seconds from the start), `sec`, `kind` (`model`, `tool`, `http`) and its name, error or tokens. Older entries have neither `timing` nor `timeline`
 
 The `execute` count is the best proxy for self-correction iterations: each code
 execution that follows a failure and retry increments this count.

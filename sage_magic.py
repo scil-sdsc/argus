@@ -2099,6 +2099,139 @@ def _sage_run_stoppable(coro, grace: float = 10.0):
 
 
 # ---------------------------------------------------------------------------
+# Where a cell's time goes
+# ---------------------------------------------------------------------------
+# A cell that shows nothing new for minutes may be running a slow script,
+# receiving a long reply, or waiting on a request that is never answered, and
+# afterwards nothing said which. Three things are timed and written into the
+# cell's `.sage_run.jsonl` line, as `timeline` (events) and `timing` (totals):
+#
+#   http   every request to the model service, the reviewer's and sub-agents'
+#          included: status or error, tokens, `copy` (2 or 3 for a backup
+#          request), `cancelled` when another copy answered first or the cell
+#          was stopped. Copies overlap in time.
+#   model  every model call the agent makes, around all its requests.
+#   tool   every tool call: name and error.
+#
+# `t` is seconds from the start of the run. Ported from ARGUS-FEDER. Timing
+# only: nothing here changes what the agent does, and a failure is swallowed.
+_SAGE_TIMING: dict = {"t0": None, "events": []}
+
+
+def _sage_timing_reset() -> None:
+    import time as _tm
+    _SAGE_TIMING.update(t0=_tm.time(), events=[])
+
+
+def _sage_timing_add(kind: str, start: float, **fields) -> None:
+    import time as _tm
+    t0 = _SAGE_TIMING["t0"]
+    if t0 is None:
+        return
+    ev = {"t": round(start - t0, 1), "sec": round(_tm.time() - start, 1), "kind": kind}
+    ev.update({k: v for k, v in fields.items() if v is not None})
+    _SAGE_TIMING["events"].append(ev)
+
+
+def _sage_reply_fields(response) -> dict:
+    """Status and token counts of a reply that has been read in full."""
+    f = {"status": getattr(response, "status_code", None)}
+    try:
+        if response.is_closed:       # a streamed reply is not, and stays unread
+            body = response.json()
+            u = body.get("usage") or {}
+            f["in_tokens"] = u.get("prompt_tokens")
+            f["out_tokens"] = u.get("completion_tokens")
+            f["finish"] = (body.get("choices") or [{}])[0].get("finish_reason")
+    except Exception:                                            # noqa: BLE001
+        pass
+    return f
+
+
+def _sage_timing_middleware():
+    """Middleware timing each model call and each tool call of the agent."""
+    import time as _tm
+    from langchain.agents.middleware import AgentMiddleware
+
+    class SageTiming(AgentMiddleware):
+        async def awrap_model_call(self, request, handler):
+            start, error = _tm.time(), None
+            try:
+                return await handler(request)
+            except BaseException as e:
+                error = type(e).__name__
+                raise
+            finally:
+                _sage_timing_add("model", start, error=error)
+
+        async def awrap_tool_call(self, request, handler):
+            start, error = _tm.time(), None
+            try:
+                return await handler(request)
+            except BaseException as e:
+                error = type(e).__name__
+                raise
+            finally:
+                call = getattr(request, "tool_call", None) or {}
+                _sage_timing_add("tool", start, name=call.get("name"), error=error)
+
+    return SageTiming()
+
+
+def _sage_timing_summary(elapsed: float) -> dict:
+    """Totals for the cell, and the time in neither a model nor a tool call."""
+    ev = _SAGE_TIMING["events"]
+    of = {k: [e for e in ev if e["kind"] == k] for k in ("model", "tool", "http")}
+    total = lambda xs: round(sum(e["sec"] for e in xs), 1)       # noqa: E731
+    out: dict = {k: {"n": len(xs), "sec": total(xs)} for k, xs in of.items()}
+    bad = [e for e in of["http"] if e.get("error") or (e.get("status") or 200) >= 400]
+    out["http"].update(failed=len(bad), failed_sec=total(bad),
+                       backups=sum(1 for e in of["http"] if e.get("copy")))
+    names = sorted({e.get("name") or "?" for e in of["tool"]})
+    out["tool"]["by_name_sec"] = {
+        n: total([e for e in of["tool"] if (e.get("name") or "?") == n]) for n in names}
+    covered, end = 0.0, 0.0                       # tools can overlap
+    for e in sorted(of["model"] + of["tool"], key=lambda e: e["t"]):
+        stop = e["t"] + e["sec"]
+        covered += max(0.0, stop - max(end, e["t"]))
+        end = max(end, stop)
+    out["other_sec"] = round(max(0.0, elapsed - covered), 1)
+    return out
+
+
+def _sage_log_run(prompt: str, elapsed: float, tool_counts: dict | None = None,
+                  **fields) -> None:
+    """Append the cell's line to .sage_run.jsonl (hidden, cleared by %reset).
+
+    A stopped or failed cell gets one too, with `outcome`: a stalled cell is
+    the one whose time most needs explaining.
+    """
+    events = sorted(_SAGE_TIMING["events"], key=lambda e: e["t"])
+    if tool_counts is None:
+        tool_counts = {}
+        for e in events:
+            if e["kind"] == "tool":
+                n = e.get("name") or "?"
+                tool_counts[n] = tool_counts.get(n, 0) + 1
+    entry = {
+        "timestamp": _SAGE_DATETIME.now(_SAGE_UTC).isoformat(),
+        "prompt": prompt[:200] + ("…" if len(prompt) > 200 else ""),
+        "elapsed_sec": round(elapsed, 1),
+        "tool_calls": tool_counts,
+        "total_tool_calls": sum(tool_counts.values()),
+        **fields,
+    }
+    try:
+        entry["timing"] = _sage_timing_summary(elapsed)
+        entry["timeline"] = events
+    except Exception:                                            # noqa: BLE001
+        pass
+    _SAGE_TIMING.update(t0=None, events=[])  # never carried into the next cell
+    with open(Path(SAGE_OUTPUT_DIR) / ".sage_run.jsonl", "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(entry) + "\n")
+
+
+# ---------------------------------------------------------------------------
 # A model request that is never answered
 # ---------------------------------------------------------------------------
 # NRP sometimes accepts a request and never answers it, while the same request
@@ -2116,7 +2249,7 @@ _SAGE_BACKUP: dict = {"after": None, "copies": 3}
 
 
 async def _sage_send_with_backup(send_one, request):
-    """Send `request` through `send_one(request)`, with backup requests.
+    """Send `request` through `send_one(request, copy)`, with backup requests.
 
     A refusal (an error status, a dropped connection) is returned once no
     other copy is open, so the retry middleware handles it. No copy outlives
@@ -2127,7 +2260,7 @@ async def _sage_send_with_backup(send_one, request):
                              content=request.content,
                              extensions=dict(request.extensions))
 
-    tasks = [asyncio.ensure_future(send_one(request))]
+    tasks = [asyncio.ensure_future(send_one(request, 1))]
     pending, last = set(tasks), None
     try:
         while pending:
@@ -2141,7 +2274,7 @@ async def _sage_send_with_backup(send_one, request):
                 return good[0].result()
             last = next(iter(done), last)
             if not done and more:
-                t = asyncio.ensure_future(send_one(_copy()))
+                t = asyncio.ensure_future(send_one(_copy(), len(tasks) + 1))
                 tasks.append(t)
                 pending.add(t)
         return last.result()                    # every copy failed: raise or return
@@ -2193,11 +2326,28 @@ def _sage_bound_model_wait(model, nrp: bool) -> None:
         send = http.send
 
         async def _send(request, *a, **k):
+            import time as _tm
+
+            async def _one(req, copy):
+                start, fields = _tm.time(), {}
+                try:
+                    reply = await send(req, *a, **k)
+                    fields = _sage_reply_fields(reply)
+                    return reply
+                except asyncio.CancelledError:
+                    fields = {"cancelled": True}
+                    raise
+                except BaseException as e:
+                    fields = {"error": type(e).__name__}
+                    raise
+                finally:
+                    _sage_timing_add("http", start,
+                                     copy=copy if copy > 1 else None, **fields)
+
             if (_SAGE_BACKUP["after"] and not k.get("stream")
                     and request.url.path.endswith("/chat/completions")):
-                return await _sage_send_with_backup(
-                    lambda r: send(r, *a, **k), request)
-            return await send(request, *a, **k)
+                return await _sage_send_with_backup(_one, request)
+            return await _one(request, 1)
 
         http.send = _send
         http._sage_backup = True
@@ -2359,6 +2509,12 @@ async def _run_agent_async(
             pass
 
     _sage_bound_model_wait(model, nrp=_provider_is_nrp)
+
+    # After the retry middleware, so inside it: each attempt is timed.
+    try:
+        create_kwargs.setdefault("middleware", []).append(_sage_timing_middleware())
+    except Exception:                                            # noqa: BLE001
+        pass  # timing must never break a cell
 
     # --- answer review (%%ask --review) -------------------------------------
     # RubricMiddleware activates ONLY when a `rubric` is present on the
@@ -5657,6 +5813,14 @@ try:
             else:
                 loop.default_exception_handler(context)
         _loop.set_exception_handler(_suppress_context_errors)
+
+        def _log_unfinished(outcome):
+            try:
+                _sage_log_run(prompt, _time.time() - _t_start, outcome=outcome)
+            except Exception:                                    # noqa: BLE001
+                pass
+
+        _sage_timing_reset()
         try:
             final_text, tool_counts = _sage_run_stoppable(
                 _run_agent_async(prompt, system_prompt_text, review=review)
@@ -5666,6 +5830,7 @@ try:
             # that is how the next cell knows to clear its partial files.
             _loop.set_exception_handler(_orig_exc_handler)
             _sage_trail_cancel()
+            _log_unfinished("stopped")
             raise
         except Exception as _err:
             _loop.set_exception_handler(_orig_exc_handler)
@@ -5683,6 +5848,7 @@ try:
                 _save_cell_runs(_runs_err)
             _err_str = str(_err)
             _err_type = type(_err).__name__
+            _log_unfinished(f"failed: {_err_type}")
             # Classify common API errors for a user-friendly message
             if "429" in _err_str or "RateLimitError" in _err_type or "limit" in _err_str.lower():
                 import re as _re
@@ -5759,18 +5925,8 @@ try:
 
         _elapsed = round(_time.time() - _t_start, 1)
 
-        # Append run entry to .sage_run.jsonl (hidden file, cleared by %reset)
-        _log_path = Path(SAGE_OUTPUT_DIR) / ".sage_run.jsonl"
-        _log_entry = {
-            "timestamp": _SAGE_DATETIME.now(_SAGE_UTC).isoformat(),
-            "prompt": prompt[:200] + ("…" if len(prompt) > 200 else ""),
-            "elapsed_sec": _elapsed,
-            "tool_calls": tool_counts,
-            "total_tool_calls": sum(tool_counts.values()),
-            "empty_final": not (final_text or "").strip(),
-        }
-        with open(_log_path, "a", encoding="utf-8") as _lf:
-            _lf.write(json.dumps(_log_entry) + "\n")
+        _sage_log_run(prompt, _elapsed, tool_counts,
+                      empty_final=not (final_text or "").strip())
 
         # Update conversation history for cross-cell memory.
         # Tag each entry with cell_id so future reruns can truncate cleanly.
