@@ -1364,6 +1364,30 @@ def _map_draw_order(gdf) -> tuple:
         return (0, 0.0)
 
 
+def _map_outline_only(gdf, others) -> bool:
+    """True if a polygon layer encloses another layer, so its fill would hide it.
+
+    Enclosing means that at least half of the other layer's features (a sample
+    of a large layer) lie inside, and that they are smaller than this layer's.
+    """
+    try:
+        rank = _map_draw_order(gdf)
+        if rank[0] != 0:
+            return False
+        for other in others:
+            if not rank < _map_draw_order(other):
+                continue
+            geoms = other.geometry.dropna()
+            geoms = geoms[~geoms.is_empty]
+            pts = geoms.iloc[::max(1, len(geoms) // 200)].representative_point()
+            inside = gdf.sindex.query(pts.values, predicate="intersects")[0]
+            if len(pts) and len(set(inside)) * 2 >= len(pts):
+                return True
+    except Exception:                                            # noqa: BLE001
+        pass
+    return False
+
+
 def _display_combined_map(
     geojson_files: list[Path],
     wms_files: list[Path],
@@ -1579,6 +1603,11 @@ def _display_combined_map(
 
             has_color_col = "_color" in gdf.columns
 
+            # A layer with no colours of its own is context, such as the county
+            # around the fires: filled, it tints everything inside it.
+            outline = not has_color_col and _map_outline_only(
+                gdf, [g for j, (_, g, _) in enumerate(geojson_layers) if j != i])
+
             # Lines are styled by `color`/`weight`; `fillColor`/`fillOpacity` do
             # nothing for them because a line has no interior. Styling every
             # geometry as a polygon therefore drew LineStrings as 0.5px #333333
@@ -1588,13 +1617,18 @@ def _display_combined_map(
             # line layers were indistinguishable. Branch on geometry type so lines
             # take the colour directly at a visible weight; polygons and points
             # keep the styling they already had.
-            # c and fill_op are bound as defaults, not captured: folium may call
+            # c, fill_op and line_only are bound as defaults, not captured: folium may call
             # style_function after this loop has moved on, and a closure would
             # then give every layer the last layer's colour.
-            def _style(x, c=color, fill_op=0.85 if has_color_col else 0.8):
+            def _style(x, c=color, fill_op=0.85 if has_color_col else 0.8,
+                       line_only=outline):
                 col = x["properties"].get("_color") or c
                 if "LineString" in (x.get("geometry") or {}).get("type", ""):
                     return {"color": col, "weight": 3, "opacity": 0.9}
+                if line_only:
+                    # A fill at zero opacity keeps the popup clickable.
+                    return {"color": col, "weight": 2, "opacity": 0.9,
+                            "fillColor": col, "fillOpacity": 0}
                 return {
                     "fillColor": col, "color": "#333333",
                     "weight": 0.5, "fillOpacity": fill_op,
