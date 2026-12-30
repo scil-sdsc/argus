@@ -7,6 +7,10 @@ All notable changes to the Sage Docker image are documented here.
 
 ---
 
+## v1.5.11-rc12 — 2026-12-30
+
+- **An area drawn for context no longer covers the map with solid color.** On `skill_build` (reported by Kai) Los Angeles County was filled with a default color, which made the small fires inside it hard to see. A polygon layer that has no colors of its own and encloses another layer is now drawn as an outline; clicking inside it still opens its popup. Layers the agent gave colors to are unchanged.
+
 ## v1.5.11-rc11 — 2026-12-29
 
 - **Skills built from an ArcGIS service return all the records.** The loader that `%%skill-build` writes stopped after the first page, usually 2,000 records, without an error: it looked for the service's "more records" flag at the top level, and GeoJSON replies carry it under `properties`. Found on `skill_build`, where a query for California's 10,442 public schools returned 2,000. The loader also skipped records when a service allows fewer per page than it asks for. Both are fixed, with and without a bounding box. **Skills built earlier keep the old loader: run `%%skill-build` again.**
