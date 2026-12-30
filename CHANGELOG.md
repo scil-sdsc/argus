@@ -11,6 +11,8 @@ All notable changes to the Sage Docker image are documented here.
 
 - **"Re-run this cell to restore interactivity" appears only when it is needed.** Under a dropdown or a map box, the notice appeared once the widget was three minutes old, so it also appeared under a new, working widget when the answer had taken longer than that (reported by Kai on `exoplanet_transits`), and after reloading a page whose widget still worked. It now appears only when the cell has no working widget.
 
+- **The agent answers once the question is answered.** DeepSeek kept investigating after it had the answer: on `exoplanet_transits` (reported by Kai) one question took 50 tool calls and 19 minutes. After a tool result, a short message now asks the model whether every part of the question is answered, and to write the answer if so. Ported from ARGUS-FEDER, where the same words in the system prompt had no effect. `SAGE_FINISH_CHECK=0` turns it off.
+
 ## v1.5.11-rc8 — 2026-12-29
 
 - **Map text is back to its usual size.** In rc7 the layer control, tooltips, popups and attribution line were 60% larger, and the layer control covered more of the map (reported by Kai on `earthquake_gnss`). The rebuild had picked up folium 1.0.0, which no longer loads the stylesheet its default font size depended on. ARGUS now sets the size itself.

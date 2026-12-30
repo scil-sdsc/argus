@@ -2199,6 +2199,76 @@ def _sage_timing_summary(elapsed: float) -> dict:
     return out
 
 
+# ---------------------------------------------------------------------------
+# Finish check
+# ---------------------------------------------------------------------------
+# DeepSeek-V4.1-Flash keeps investigating after the question is answered: a
+# one-lookup question took 47 tool calls and 42 minutes, with the answer known
+# at minute 2.5 (2026-12-26). The same words as a rule in the system prompt, or
+# inside the tool result, changed nothing; as a message right after the result
+# the model answers. SAGE_FINISH_CHECK=0 turns it off.
+_SAGE_FINISH_CHECK_TEXT = (
+    "Check before the next step: do the results above already answer every part "
+    "of the question as asked? If yes, write the final answer now, with no "
+    "further tool calls; mention anything further worth looking at in one line. "
+    "If a part is still unanswered, do only what that part needs.")
+
+# Planning and file tools: on their own they return no data. Until some other
+# tool has run, nothing has been looked up and the check would invite an answer
+# taken from a skill's worked example.
+_SAGE_FILE_TOOLS = frozenset({"write_todos", "write_file", "edit_file", "delete",
+                              "read_file", "ls", "glob", "grep"})
+# No result to judge after these: a script was written, not run.
+_SAGE_WRITE_TOOLS = frozenset({"write_todos", "write_file", "edit_file", "delete"})
+
+
+def _sage_finish_check_due(messages) -> bool:
+    """Whether the next model call should carry the finish check."""
+    if os.environ.get("SAGE_FINISH_CHECK", "1").strip().lower() in ("0", "false", "off", "no"):
+        return False
+    if not messages or getattr(messages[-1], "type", "") != "tool":
+        return False
+    if getattr(messages[-1], "name", None) in _SAGE_WRITE_TOOLS:
+        return False
+    # A reviewer sent the answer back: its remarks, not the question, say what
+    # is still missing.
+    if any((getattr(m, "additional_kwargs", None) or {}).get("lc_source") == "rubric_grader"
+           for m in messages):
+        return False
+    for m in reversed(messages):
+        kind = getattr(m, "type", "")
+        if kind == "tool" and getattr(m, "name", None) not in _SAGE_FILE_TOOLS:
+            return True
+        if kind == "human":
+            return False
+    return False
+
+
+def _sage_finish_check_middleware():
+    """Append the finish check to a model request. It is never stored in the
+    conversation, so each request carries it at most once."""
+    from langchain.agents.middleware import AgentMiddleware
+    from langchain_core.messages import HumanMessage
+
+    def _with_check(request):
+        try:
+            if _sage_finish_check_due(request.messages):
+                return request.override(messages=[
+                    *request.messages, HumanMessage(content=_SAGE_FINISH_CHECK_TEXT)])
+        except Exception:                                        # noqa: BLE001
+            pass
+        return request
+
+    class SageFinishCheck(AgentMiddleware):
+        def wrap_model_call(self, request, handler):
+            return handler(_with_check(request))
+
+        async def awrap_model_call(self, request, handler):
+            return await handler(_with_check(request))
+
+    return SageFinishCheck()
+
+
 def _sage_log_run(prompt: str, elapsed: float, tool_counts: dict | None = None,
                   **fields) -> None:
     """Append the cell's line to .sage_run.jsonl (hidden, cleared by %reset).
@@ -2515,6 +2585,10 @@ async def _run_agent_async(
         create_kwargs.setdefault("middleware", []).append(_sage_timing_middleware())
     except Exception:                                            # noqa: BLE001
         pass  # timing must never break a cell
+    try:
+        create_kwargs.setdefault("middleware", []).append(_sage_finish_check_middleware())
+    except Exception as _fc_err:                                 # noqa: BLE001
+        print(f"[finish check unavailable: {type(_fc_err).__name__}: {_fc_err}]")
 
     # --- answer review (%%ask --review) -------------------------------------
     # RubricMiddleware activates ONLY when a `rubric` is present on the
