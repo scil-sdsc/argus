@@ -2616,6 +2616,8 @@ async def _run_agent_async(
         try:
             from deepagents import RubricMiddleware
 
+            _sage_show_grader_whole_answer()
+
             def _display_review_start(iteration: int) -> None:
                 """Announce that grading has begun, before the pause it causes.
 
@@ -3367,6 +3369,39 @@ _SAGE_REVISION_DELIVERY = (
     "follows, no note about what you verified, corrected or confirmed. The "
     "first characters you write are the heading."
 )
+
+
+def _sage_show_grader_whole_answer() -> None:
+    """Let the reviewer read the final answer uncut.
+
+    RubricMiddleware cuts every message of its transcript at 4,000 characters.
+    That suits tool output, but it also cut the answer under review, so a
+    mistake after that point was invisible and the reviewer complained about
+    tables that were only cut off. Earlier messages keep the cap. Ported from
+    ARGUS-FEDER.
+    """
+    try:
+        from deepagents.middleware import rubric as _rubric
+
+        if getattr(_rubric, "_sage_whole_answer", False):
+            return
+        original = _rubric._build_grader_transcript
+
+        def _transcript(messages):
+            try:
+                if not messages:
+                    return original(messages)
+                head, last = list(messages[:-1]), messages[-1]
+                tail = f"[{_rubric._role_label(last)}] {_rubric._coerce_text(last)}"
+                return f"{original(head)}\n\n{tail}" if head else tail
+            except Exception:                                    # noqa: BLE001
+                return original(messages)
+
+        _rubric._build_grader_transcript = _transcript
+        _rubric._sage_whole_answer = True
+    except Exception as e:                                       # noqa: BLE001
+        print(f"[review reads only the start of a long answer: "
+              f"{type(e).__name__}: {e}]")
 
 
 def _sage_grader_model(model, nrp: bool):
