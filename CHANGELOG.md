@@ -7,6 +7,12 @@ All notable changes to the Sage Docker image are documented here.
 
 ---
 
+## v1.5.11-rc13 — 2026-12-30
+
+- **A boundary the agent gave a color to is drawn as an outline too.** rc12 did this only for a boundary with no color of its own. On Colab (reported by Kai on `skill_build`) the agent colored Los Angeles County purple and New York State green, and the solid fill hid the map. An area that encloses another layer and has a single color is now an outline in that color. Areas with several colors keep their fill.
+
+- **A package the agent installs can be used at once on a new machine.** On Colab the first package installed could not be imported, because the folder it goes into did not exist when Python started. ARGUS now creates that folder and adds it to Python's search path at startup.
+
 ## v1.5.11-rc12 — 2026-12-30
 
 - **An area drawn for context no longer covers the map with solid color.** On `skill_build` (reported by Kai) Los Angeles County was filled with a default color, which made the small fires inside it hard to see. A polygon layer that has no colors of its own and encloses another layer is now drawn as an outline; clicking inside it still opens its popup. Layers the agent gave colors to are unchanged.
