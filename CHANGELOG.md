@@ -7,6 +7,32 @@ All notable changes to the Sage Docker image are documented here.
 
 ---
 
+## v1.5.11 — 2026-12-30
+
+Released as `kaiucsd/argus-dev:v1.5.11`, the same image as `v1.5.11-rc13`
+(digest `sha256:6f775e189d1b5561ef6c1312be0a98749a2be8d6b2371f8032039bd815faa7a7`),
+tested on JupyterHub and on Google Colab with the example notebooks. The changes are
+the release candidates below, rc1 through rc13. In short:
+
+- Stop really stops the agent, and the next `%%ask` works normally.
+- The image runs Python 3.14 and deepagents-code 0.2.30. Colab stays on Python 3.13
+  and deepagents-code 0.1.84. In an ordinary cell, use `await` instead of
+  `asyncio.run()`.
+- A model request that is never answered no longer freezes the cell: each request has a
+  time limit, and on NRP it is sent again if no answer comes.
+- Skills built from an ArcGIS service return all the records, not only the first page.
+  **Skills built earlier keep the old loader: run `%%skill-build` again.**
+- `%%ask --review` reads the whole answer, limits the reviewer's thinking on NRP, and
+  says plainly when it could not finish.
+- The agent answers once the question is answered, instead of investigating further.
+- Maps: large areas are drawn first, a boundary around other data is an outline, and
+  text is back to its usual size.
+- Formulas render as mathematics, and problems the run already handled no longer print
+  red tracebacks.
+- A long-running step shows that it is still running, and each cell records where its
+  time went in `.sage_run.jsonl`.
+- On a new Colab machine, a package the agent installs can be used at once.
+
 ## v1.5.11-rc13 — 2026-12-30
 
 - **A boundary the agent gave a color to is drawn as an outline too.** rc12 did this only for a boundary with no color of its own. On Colab (reported by Kai on `skill_build`) the agent colored Los Angeles County purple and New York State green, and the solid fill hid the map. An area that encloses another layer and has a single color is now an outline in that color. Areas with several colors keep their fill.
