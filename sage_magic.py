@@ -2210,7 +2210,7 @@ def _sage_timing_summary(elapsed: float) -> dict:
 _SAGE_FINISH_CHECK_TEXT = (
     "Check before the next step: do the results above already answer every part "
     "of the question as asked? If yes, write the final answer now, with no "
-    "further tool calls; mention anything further worth looking at in one line. "
+    "further tool calls. "
     "If a part is still unanswered, do only what that part needs.")
 
 # Planning and file tools: on their own they return no data. Until some other
