@@ -72,6 +72,29 @@ def _sage_pip_artifact_cleanup():
 _sage_pip_artifact_cleanup()
 
 
+def _ensure_user_site_on_path():
+    """Make the folder `pip install --user` writes to importable.
+
+    Python adds it to sys.path at startup, and only if it already exists. On a
+    new Colab machine it does not, so the first package the agent installed
+    could not be imported until the kernel was restarted."""
+    import os as _os
+    import site as _site
+    import sys as _sys
+    if not _site.ENABLE_USER_SITE:
+        return
+    try:
+        path = _site.getusersitepackages()
+        _os.makedirs(path, exist_ok=True)
+        if path not in _sys.path:
+            _site.addsitedir(path)
+    except OSError:
+        pass
+
+
+_ensure_user_site_on_path()
+
+
 def _install_pip_subprocess_guard():
     """Monkey-patch subprocess.Popen so that any `pip install` invocation
     from agent-written scripts is transparently rewritten to include
@@ -206,6 +229,7 @@ def _sage_pip_install(*pkgs: str) -> None:
     instead of crafting their own pip command (which historically gets the
     `--user` flag wrong, embeds shell `2>/dev/null` inside subprocess list
     args, or omits `--quiet` and floods the cell with warnings)."""
+    import importlib
     import importlib.util as _il_util
     import subprocess as _sp
     import sys as _sys
@@ -223,6 +247,7 @@ def _sage_pip_install(*pkgs: str) -> None:
            "--user", "--quiet", "--no-warn-script-location",
            *missing]
     _sp.run(cmd, stdout=_sp.DEVNULL, stderr=_sp.DEVNULL, check=True)
+    importlib.invalidate_caches()
     _sage_pip_artifact_cleanup()
 
 # ---------------------------------------------------------------------------
