@@ -7,6 +7,10 @@ All notable changes to the Sage Docker image are documented here.
 
 ---
 
+## v1.5.11-rc11 — 2026-12-29
+
+- **Skills built from an ArcGIS service return all the records.** The loader that `%%skill-build` writes stopped after the first page, usually 2,000 records, without an error: it looked for the service's "more records" flag at the top level, and GeoJSON replies carry it under `properties`. Found on `skill_build`, where a query for California's 10,442 public schools returned 2,000. The loader also skipped records when a service allows fewer per page than it asks for. Both are fixed, with and without a bounding box. **Skills built earlier keep the old loader: run `%%skill-build` again.**
+
 ## v1.5.11-rc10 — 2026-12-29
 
 - **Answers no longer end with an unasked suggestion.** The finish check asked for "anything further worth looking at", and in three test notebooks (`earthquake_gnss` and two runs of `usgs_3dep`) that line held a claim that was wrong or unsupported. The check no longer asks for it.
