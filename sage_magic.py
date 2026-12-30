@@ -5753,6 +5753,8 @@ try:
             f"those paths reintroduce the missing-flags / stderr-flood problems. Shell "
             f"redirections like `2>/dev/null` are shell syntax and DO NOT work inside "
             f"`subprocess.run([...])` argument lists; use the helper instead.\n"
+            f"It is a Python function, not a shell command: call it at the top of your script, or "
+            f"run `python -c \"_sage_pip_install('pandas')\"`.\n"
             f"The helper is already in the kernel namespace — no import needed. After it "
             f"returns, the new package is importable in the same kernel immediately.\n"
             f"Treat `Ignoring invalid distribution ~...` warnings as harmless noise from NRP's "

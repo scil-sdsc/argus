@@ -13,6 +13,8 @@ All notable changes to the Sage Docker image are documented here.
 
 - **The agent answers once the question is answered.** DeepSeek kept investigating after it had the answer: on `exoplanet_transits` (reported by Kai) one question took 50 tool calls and 19 minutes. After a tool result, a short message now asks the model whether every part of the question is answered, and to write the answer if so. Ported from ARGUS-FEDER, where the same words in the system prompt had no effect. `SAGE_FINISH_CHECK=0` turns it off.
 
+- **The agent is told how to call the package-install helper.** The instructions did not say that `_sage_pip_install` is a Python function, and one run spent 70 seconds looking for it after calling it as a shell command.
+
 ## v1.5.11-rc8 — 2026-12-29
 
 - **Map text is back to its usual size.** In rc7 the layer control, tooltips, popups and attribution line were 60% larger, and the layer control covered more of the map (reported by Kai on `earthquake_gnss`). The rebuild had picked up folium 1.0.0, which no longer loads the stylesheet its default font size depended on. ARGUS now sets the size itself.
