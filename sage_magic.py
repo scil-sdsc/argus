@@ -1348,6 +1348,22 @@ def _build_legend_panel_html(legend_entries: list) -> str:
     )
 
 
+def _map_draw_order(gdf) -> tuple:
+    """Sort key for map layers: polygons first, largest first, then lines, points."""
+    try:
+        kinds = " ".join(gdf.geometry.geom_type.dropna().unique())
+        if "Polygon" in kinds:
+            import shapely
+
+            # Typical feature size, not the total: many small fires can add up
+            # to more than the one county they lie in.
+            areas = shapely.area(gdf.geometry.dropna().values)
+            return (0, -float(areas[areas > 0].mean()))
+        return (1, 0.0) if "Line" in kinds else (2, 0.0)
+    except Exception:                                            # noqa: BLE001
+        return (0, 0.0)
+
+
 def _display_combined_map(
     geojson_files: list[Path],
     wms_files: list[Path],
@@ -1530,6 +1546,7 @@ def _display_combined_map(
         # Add GeoJSON layers
         legend_entries = []  # (title, palette, n_items) for legend stacking
         legend_fields_seen = set()  # deduplicate: one legend entry per field name
+        layer_groups = []  # (draw order, feature group)
         for i, (name, gdf, colormap) in enumerate(geojson_layers):
             color = _LAYER_COLORS[i % len(_LAYER_COLORS)]
             popup_fields = [c for c in gdf.columns if c not in ("geometry", "_color")][:5]
@@ -1589,6 +1606,12 @@ def _display_combined_map(
                 style_function=_style,
                 popup=folium.GeoJsonPopup(fields=popup_fields) if popup_fields else None,
             ).add_to(fg)
+            layer_groups.append((_map_draw_order(gdf), fg))
+
+        # Later layers cover earlier ones, so the agent's order could put a
+        # filled county over the fires inside it. The sort is stable: layers
+        # that rank equal stay in the agent's order.
+        for _, fg in sorted(layer_groups, key=lambda g: g[0]):
             fg.add_to(m)
 
         # Add WMS layers

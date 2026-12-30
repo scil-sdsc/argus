@@ -15,6 +15,8 @@ All notable changes to the Sage Docker image are documented here.
 
 - **The review reads the whole answer.** It saw only the first 4,000 characters, so it missed anything after that and could complain about a table that was only cut off. Ported from ARGUS-FEDER.
 
+- **A large map layer no longer hides the layers inside it.** Layers were drawn in the order the agent listed them, and on `skill_build` a filled Los Angeles County covered the fires. Large areas are now drawn first, then smaller areas, lines and points. Colors are still the agent's choice.
+
 ## v1.5.11-rc9 — 2026-12-29
 
 - **"Re-run this cell to restore interactivity" appears only when it is needed.** Under a dropdown or a map box, the notice appeared once the widget was three minutes old, so it also appeared under a new, working widget when the answer had taken longer than that (reported by Kai on `exoplanet_transits`), and after reloading a page whose widget still worked. It now appears only when the cell has no working widget.
