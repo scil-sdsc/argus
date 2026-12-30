@@ -1603,9 +1603,11 @@ def _display_combined_map(
 
             has_color_col = "_color" in gdf.columns
 
-            # A layer with no colours of its own is context, such as the county
-            # around the fires: filled, it tints everything inside it.
-            outline = not has_color_col and _map_outline_only(
+            # An area in one colour that encloses another layer is context, such
+            # as the county around the fires: filled, it covers the map. Several
+            # colours mean the areas are data, so they keep their fill.
+            one_color = not has_color_col or gdf["_color"].nunique() == 1
+            outline = one_color and _map_outline_only(
                 gdf, [g for j, (_, g, _) in enumerate(geojson_layers) if j != i])
 
             # Lines are styled by `color`/`weight`; `fillColor`/`fillOpacity` do
