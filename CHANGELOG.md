@@ -7,7 +7,7 @@ All notable changes to the Sage Docker image are documented here.
 
 ---
 
-## Unreleased
+## v1.5.11-rc10 — 2026-12-29
 
 - **Answers no longer end with an unasked suggestion.** The finish check asked for "anything further worth looking at", and in three test notebooks (`earthquake_gnss` and two runs of `usgs_3dep`) that line held a claim that was wrong or unsupported. The check no longer asks for it.
 
