@@ -443,9 +443,13 @@ def get_features(where="1=1", bbox=None, target_crs="EPSG:4326",
             raise RuntimeError(f"ArcGIS service error: {data['error']}")
         page_features = data.get("features", [])
         all_features.extend(page_features)
-        if not data.get("exceededTransferLimit", False):
+        # GeoJSON responses carry the "more pages" flag under "properties"
+        more = (data.get("exceededTransferLimit")
+                or (data.get("properties") or {}).get("exceededTransferLimit"))
+        if not more or not page_features:
             break
-        offset += page_size
+        # The service may return fewer rows per page than page_size
+        offset += len(page_features)
 
     if not all_features:
         return gpd.GeoDataFrame(columns=["geometry"], crs=target_crs)
@@ -920,8 +924,8 @@ same URL refreshes the dictionaries.
 
 ## Why the canonical loader's pagination matters
 
-Two failure modes are easy to write into a hand-rolled ArcGIS loader,
-and both produce silent wrong answers:
+Four failure modes are easy to write into a hand-rolled ArcGIS loader,
+and all of them produce silent wrong answers:
 
 1. **Missing `inSR` when bbox is supplied.** The service interprets the
    bbox in its native SR. For a Web Mercator service (very common), a
@@ -935,6 +939,14 @@ and both produce silent wrong answers:
    goes the other way). The correct termination signal is the
    service-published `exceededTransferLimit` boolean. The canonical
    loader uses that.
+3. **Reading `exceededTransferLimit` only at the top level.** With
+   `f=geojson` the service puts it under `properties`; with `f=json` it
+   is at the top level. A loader that checks only the top level returns
+   the first page and stops. The canonical loader checks both.
+4. **Advancing the offset by `page_size`.** When the service's
+   `maxRecordCount` is lower than `page_size`, each page is shorter than
+   requested and the rows in between are skipped. The canonical loader
+   advances by the number of rows received.
 
 Always use the canonical loader verbatim. Modifying it regenerates
 these bugs.
