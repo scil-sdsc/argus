@@ -7,6 +7,10 @@ All notable changes to the Sage Docker image are documented here.
 
 ---
 
+## v1.5.11-rc9 — 2026-12-29
+
+- **"Re-run this cell to restore interactivity" appears only when it is needed.** Under a dropdown or a map box, the notice appeared once the widget was three minutes old, so it also appeared under a new, working widget when the answer had taken longer than that (reported by Kai on `exoplanet_transits`), and after reloading a page whose widget still worked. It now appears only when the cell has no working widget.
+
 ## v1.5.11-rc8 — 2026-12-29
 
 - **Map text is back to its usual size.** In rc7 the layer control, tooltips, popups and attribution line were 60% larger, and the layer control covered more of the map (reported by Kai on `earthquake_gnss`). The rebuild had picked up folium 1.0.0, which no longer loads the stylesheet its default font size depended on. ARGUS now sets the size itself.

@@ -30,7 +30,6 @@ Example call from an agent-generated script:
 
 import inspect
 import json
-import time
 import uuid
 from pathlib import Path
 
@@ -351,9 +350,8 @@ def show_bbox_map(
 
     # Reopen notice — same pattern as sage-dropdown
     notice_id = f"sage-bbox-notice-{uuid.uuid4().hex[:8]}"
-    cell_run_ms = int(time.time() * 1000)
     reopen_notice = HTML(f'''
-<div id="{notice_id}" data-runtime="{cell_run_ms}" style="padding:8px 12px;
+<div id="{notice_id}" style="padding:8px 12px;
      background:#fff8e1;border-left:3px solid #f4b400;font-size:12px;color:#555;
      margin:6px 0;border-radius:2px; display:none;">
     <b>⟳ Interactive widget</b> — re-run this cell to restore map interactivity.
@@ -363,10 +361,14 @@ def show_bbox_map(
 (function() {{
     var n = document.getElementById("{notice_id}");
     if (!n) return;
-    setTimeout(function() {{
-        var rt = parseInt(n.getAttribute("data-runtime"), 10);
-        if (Date.now() - rt > 180000) n.style.display = "";
-    }}, 100);
+    // Shown only while the cell has no working widget, which is the state
+    // after a notebook is reopened without its kernel. Not judged by age: a
+    // long answer displays its widget minutes after creating it, and a page
+    // reloaded with the kernel still running gets its widget back.
+    [6000, 10000, 20000, 40000].forEach(function(ms) {{ setTimeout(function() {{
+        var cell = n.closest(".jp-Cell") || n.closest(".jp-OutputArea") || document;
+        n.style.display = cell.querySelector(".jupyter-widgets .leaflet-container, .jupyter-widgets.leaflet-container") ? "none" : "";
+    }}, ms); }});
     // Hide "Error displaying widget: model not found" placeholders that
     // JupyterLab renders after reopen when the widget state isn't saved.
     // Run multiple passes — JupyterLab renders these asynchronously.
