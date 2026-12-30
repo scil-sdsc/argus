@@ -2858,7 +2858,7 @@ async def _run_agent_async(
                 # _flush_text / _on_evaluation), and the agent is told to emit a
                 # clean replacement report rather than a changelog.
                 _rubric_mw = _SageRubricMiddleware(
-                    model=model,
+                    model=_sage_grader_model(model, nrp=_provider_is_nrp),
                     system_prompt=_sage_grader_system_prompt(prompt),
                     max_iterations=3,
                     on_evaluation=_on_evaluation,
@@ -3369,6 +3369,34 @@ _SAGE_REVISION_DELIVERY = (
 )
 
 
+def _sage_grader_model(model, nrp: bool):
+    """The model for the review: on NRP, a copy with a limit on its thinking.
+
+    Without a limit DeepSeek re-argues the criteria until the request's 500 s
+    are up and never writes a verdict: on `skill_build` the review failed that
+    way twice, backups included, and a streamed replay was still thinking after
+    420 s and 15,000 tokens. With 4,000 tokens it answers in about 110 s.
+    Thinking switched off takes 11-14 s but reported errors that were not there.
+
+    A copy, so the agent's own thinking is not limited. It shares the agent's
+    HTTP clients, hence also the deadline and the backup requests.
+    SAGE_GRADER_THINKING_TOKENS changes the limit; 0 removes it.
+    `thinking_token_budget` is a vLLM parameter, so other providers never get it.
+    """
+    if not nrp:
+        return model
+    try:
+        limit = int(os.environ.get("SAGE_GRADER_THINKING_TOKENS", "4000"))
+        if limit <= 0:
+            return model
+        grader = model.model_copy()
+        grader.extra_body = {**(getattr(model, "extra_body", None) or {}),
+                             "thinking_token_budget": limit}
+        return grader
+    except Exception:                                            # noqa: BLE001
+        return model  # a slow review is better than none
+
+
 def _sage_grader_system_prompt(question: str) -> str:
     """Grader instructions with the question under review quoted verbatim.
 
@@ -3533,8 +3561,11 @@ def _sage_display_review(evals: list) -> None:
         # gateway timeout is the server's HTML error page. Say it plainly.
         import re as _re
         _code = _re.search(r"HTTP (\d{3})", explanation)
-        note = ("<div style='margin-top:6px; color:#555'>The model service did "
-                "not respond" + (f" (HTTP {_code.group(1)})" if _code else "") +
+        _what = ("The review did not finish in time"
+                 if _re.search(r"time[ds]?[ -]?out", explanation, _re.I)
+                 else "The model service did not respond")
+        note = (f"<div style='margin-top:6px; color:#555'>{_what}"
+                + (f" (HTTP {_code.group(1)})" if _code else "") +
                 ", so the answer above has not been checked.</div>")
     elif explanation and result != "satisfied":
         note = (f"<div style='margin-top:6px; color:#555'>{explanation}</div>")

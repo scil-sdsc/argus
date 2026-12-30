@@ -11,6 +11,8 @@ All notable changes to the Sage Docker image are documented here.
 
 - **Answers no longer end with an unasked suggestion.** The finish check asked for "anything further worth looking at", and in three test notebooks (`earthquake_gnss` and two runs of `usgs_3dep`) that line held a claim that was wrong or unsupported. The check no longer asks for it.
 
+- **`%%ask --review` finishes again.** On `skill_build` (reported by Kai) both reviews ended with "did not complete" after 12 minutes: DeepSeek kept thinking about the criteria until the 500-second limit and never wrote a verdict. On NRP the reviewer may now think for 4,000 tokens, which takes about 2 minutes; the agent itself is not limited. `SAGE_GRADER_THINKING_TOKENS` changes the limit. A review that runs out of time now says so, instead of "The model service did not respond".
+
 ## v1.5.11-rc9 — 2026-12-29
 
 - **"Re-run this cell to restore interactivity" appears only when it is needed.** Under a dropdown or a map box, the notice appeared once the widget was three minutes old, so it also appeared under a new, working widget when the answer had taken longer than that (reported by Kai on `exoplanet_transits`), and after reloading a page whose widget still worked. It now appears only when the cell has no working widget.
